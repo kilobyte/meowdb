@@ -241,8 +241,7 @@ void meowdb::commit()
     if (!tmp && fdatasync(fd))
         sysfail("flush error while saving");
 #endif
-    seek(0);
-    if (write(fd, &head, sizeof(head)) != sizeof(head))
+    if (pwrite(fd, &head, sizeof(head), 0) != sizeof(head))
         sysfail("write error while saving");
 #ifdef DO_FSYNC
     if (!tmp && fdatasync(fd))
@@ -256,16 +255,6 @@ void meowdb::commit()
 #ifdef COSTLY_ASSERTS
     fsck();
 #endif
-}
-
-void meowdb::seek(plen_t to)
-{
-    ASSERT(!aborted);
-
-    if (to > file_len)
-        corrupted("save file corrupted -- invalid offset");
-    if (lseek(fd, to, SEEK_SET) != (off_t)to)
-        sysfail("failed to seek inside the save file");
 }
 
 chunk_writer* meowdb::writer(const std::string &name)
@@ -573,8 +562,7 @@ void meowdb::trace_chunk(plen_t start)
     while (start)
     {
         block_header bl;
-        seek(start);
-        ssize_t res = ::read(fd, &bl, sizeof(block_header));
+        ssize_t res = pread(fd, &bl, sizeof(block_header), start);
         if (res < 0)
             sysfail("error reading the save file");
         if (res != sizeof(block_header))
@@ -745,9 +733,11 @@ void chunk_writer::raw_write(const void *data, plen_t len)
             block_len = 0;
         }
 
-        pkg->seek(cur_block + block_len + sizeof(block_header));
-        if (::write(pkg->fd, data, space) != (ssize_t)space)
+        if (pwrite(pkg->fd, data, space, cur_block + block_len
+            + sizeof(block_header)) != (ssize_t)space)
+        {
             sysfail("write error while saving");
+        }
         data = (char*)data + space;
         block_len += space;
         len -= space;
@@ -760,8 +750,7 @@ void chunk_writer::finish_block(plen_t next)
     head.len = htole(block_len);
     head.next = htole(next);
 
-    pkg->seek(cur_block);
-    if (::write(pkg->fd, &head, sizeof(head)) != sizeof(head))
+    if (pwrite(pkg->fd, &head, sizeof(head), cur_block) != sizeof(head))
         sysfail("write error while saving");
 
     pkg->block_map[cur_block] = bm_p(block_len, next);
@@ -859,8 +848,7 @@ plen_t chunk_reader::raw_read(void *data, plen_t len)
                 return (char*)buf - (char*)data;
 
             block_header bl;
-            pkg->seek(next_block);
-            ssize_t res = ::read(pkg->fd, &bl, sizeof(block_header));
+            ssize_t res = pread(pkg->fd, &bl, sizeof(block_header), next_block);
             if (res < 0)
                 sysfail("error reading the save file");
             if (res != sizeof(block_header))
@@ -873,13 +861,11 @@ plen_t chunk_reader::raw_read(void *data, plen_t len)
             if (!block_left)
                 corrupted("save file corrupted -- empty block");
         }
-        else
-            pkg->seek(off);
 
         plen_t s = len;
         if (s > block_left)
             s = block_left;
-        ssize_t res = ::read(pkg->fd, buf, s);
+        ssize_t res = pread(pkg->fd, buf, s, off);
         if (res < 0)
             sysfail("error reading the save file");
         if ((plen_t)res != s)
