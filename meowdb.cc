@@ -4,8 +4,6 @@ Guarantees:
   the exact state it had at the last commit().
 
 Notes:
-* Unless DO_FSYNC is defined, crashes that put down the operating system
-  may break the consistency guarantee.
 * Incomplete writes don't have any effects, but don't break commits or reads
   (which both use the last complete write).
 * Readers always get the last complete (but not necessarily committed) write
@@ -71,10 +69,7 @@ typedef std::map<plen_t, bm_p> bm_t;
 typedef std::map<plen_t, plen_t> fb_t;
 
 meowdb::meowdb(const char* file, bool writeable, bool empty)
-  : n_users(0), dirty(false), aborted(false)
-#ifdef DO_FSYNC
-    , tmp(false)
-#endif
+  : n_users(0), dirty(false), aborted(false), volat(false)
 {
     dprintf("meowdb: initializing file=\"%s\" rw=%d\n", file, writeable);
     ASSERT(writeable || !empty);
@@ -118,10 +113,7 @@ meowdb::meowdb(const char* file, bool writeable, bool empty)
 }
 
 meowdb::meowdb()
-  : rw(true), n_users(0), dirty(false), aborted(false)
-#ifdef DO_FSYNC
-    , tmp(true)
-#endif
+  : rw(true), n_users(0), dirty(false), aborted(false), volat(true)
 {
     dprintf("meowdb: initializing tmp file\n");
     filename = "[tmp]";
@@ -236,17 +228,13 @@ void meowdb::commit()
     head.version = PACKAGE_VERSION;
     memset(&head.padding, 0, sizeof(head.padding));
     head.start = htole(write_directory());
-#ifdef DO_FSYNC
     // We need a barrier before updating the link to point at the new directory.
-    if (!tmp && fdatasync(fd))
+    if (!volat && fdatasync(fd))
         sysfail("flush error while saving");
-#endif
     if (pwrite(fd, &head, sizeof(head), 0) != sizeof(head))
         sysfail("write error while saving");
-#ifdef DO_FSYNC
-    if (!tmp && fdatasync(fd))
+    if (!volat && fdatasync(fd))
         sysfail("flush error while saving");
-#endif
 
     new_chunks.clear();
     collect_blocks();
