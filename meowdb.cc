@@ -46,8 +46,8 @@ static plen_t htole(plen_t x)
 #define dprintf(...) do {} while (0)
 #endif
 
-#define PACKAGE_VERSION 1
-#define PACKAGE_MAGIC   0x53534344 /* "DCSS" */
+#define MEOWDB_VERSION 0
+#define MEOWDB_MAGIC   0x776f654d /* "Meow" */
 
 struct file_header
 {
@@ -80,12 +80,12 @@ meowdb::meowdb(const char* file, bool writeable, bool empty)
     {
         fd = open_u(file, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, 0666);
         if (fd == -1)
-            sysfail("can't create save file (%s)", file);
+            sysfail("can't create db file (%s)", file);
 
         if (!lock_file(fd, true))
         {
             close(fd);
-            sysfail("failed to lock newly created save (%s)", file);
+            sysfail("failed to lock newly created db file (%s)", file);
         }
 
         dirty = true;
@@ -95,12 +95,12 @@ meowdb::meowdb(const char* file, bool writeable, bool empty)
     {
         fd = open_u(file, (writeable? O_RDWR : O_RDONLY) | O_BINARY, 0666);
         if (fd == -1)
-            sysfail("can't open save file (%s)", file);
+            sysfail("can't open db file (%s)", file);
 
         try
         {
             if (!lock_file(fd, writeable))
-                fail("Another game is already in progress using this save!");
+                fail("db file in use (%s)", file);
 
             load();
         }
@@ -121,14 +121,14 @@ meowdb::meowdb()
     char file[7] = "XXXXXX";
     fd = mkstemp(file);
     if (fd == -1)
-        sysfail("can't create temporary save file");
+        sysfail("can't create temporary db file");
 
     ::unlink(file); // FIXME: won't work on Windows
 
     if (!lock_file(fd, true))
     {
         close(fd);
-        sysfail("failed to lock newly created save (%s)", file);
+        sysfail("failed to lock newly created db file (%s)", file);
     }
 
     dirty = true;
@@ -140,23 +140,23 @@ void meowdb::load()
     file_header head;
     ssize_t res = ::read(fd, &head, sizeof(file_header));
     if (res < 0)
-        sysfail("error reading the save file (%s)", filename.c_str());
+        sysfail("error reading the db file (%s)", filename.c_str());
     if (!res || !(head.magic || head.version || head.padding[0]
                   || head.padding[1] || head.padding[2] || head.start))
     {
-        corrupted("The save file (%s) is empty!", filename.c_str());
+        corrupted("The db file (%s) is empty!", filename.c_str());
     }
     if (res != sizeof(file_header))
-        corrupted("save file (%s) corrupted -- header truncated", filename.c_str());
+        corrupted("db file (%s) corrupted -- header truncated", filename.c_str());
 
-    if (htole(head.magic) != PACKAGE_MAGIC)
+    if (htole(head.magic) != MEOWDB_MAGIC)
     {
-        corrupted("save file (%s) corrupted -- not a DCSS save file",
+        corrupted("db file (%s) corrupted -- not a meowdb file",
              filename.c_str());
     }
     off_t len = lseek(fd, 0, SEEK_END);
     if (len == -1)
-        sysfail("save file (%s) is not seekable", filename.c_str());
+        sysfail("db file (%s) is not seekable", filename.c_str());
     file_len = len;
     read_directory(htole(head.start), head.version);
 
@@ -177,7 +177,7 @@ void meowdb::load_traces()
         trace_chunk(entry.second);
 
 #ifdef COSTLY_ASSERTS
-    // any inconsitency in the save is guaranteed to be already found
+    // any inconsitency in the db file is guaranteed to be already found
     // by this time -- this checks only for internal bugs
     fsck();
 #endif
@@ -192,14 +192,14 @@ meowdb::~meowdb()
         // catching missing manual deletes.  The C++ exit handler is the
         // only place that can be legitimately call things in wrong order.
     {
-        die("tried to close a save with live accessors");
+        die("tried to close a db file with live accessors");
     }
 
     if (rw && !aborted)
     {
         commit();
         if (ftruncate(fd, file_len))
-            sysfail("failed to update save file");
+            sysfail("failed to update db file");
     }
 
     // all errors here should be cached write errors
@@ -207,7 +207,7 @@ meowdb::~meowdb()
         if (close(fd) && !aborted)
         {
             sysfail(rw ? "write error while saving"
-                       : "can't close the save I've just read???");
+                       : "can't close the db file I've just read???");
         }
     dprintf("meowdb: closed\n");
 }
@@ -224,8 +224,8 @@ void meowdb::commit()
 #endif
 
     file_header head;
-    head.magic = htole(PACKAGE_MAGIC);
-    head.version = PACKAGE_VERSION;
+    head.magic = htole(MEOWDB_MAGIC);
+    head.version = MEOWDB_VERSION;
     memset(&head.padding, 0, sizeof(head.padding));
     head.start = htole(write_directory());
     // We need a barrier before updating the link to point at the new directory.
@@ -499,7 +499,7 @@ void meowdb::read_directory(plen_t start, uint8_t version)
         while (plen_t res = rd.read(&ch0, sizeof(dir_entry0)))
         {
             if (res != sizeof(dir_entry0))
-                corrupted("save file corrupted -- truncated directory");
+                corrupted("db file corrupted -- truncated directory");
             std::string chname(ch0.name, 4);
             chname.resize(strlen(chname.c_str()));
             directory[chname] = htole(ch0.start);
@@ -512,19 +512,19 @@ void meowdb::read_directory(plen_t start, uint8_t version)
         while (plen_t res = rd.read(&name_len, sizeof(name_len)))
         {
             if (res != sizeof(name_len))
-                corrupted("save file corrupted -- truncated directory");
+                corrupted("db file corrupted -- truncated directory");
             std::string chname;
             chname.resize(name_len);
             if (rd.read(&chname[0], name_len) != name_len)
-                corrupted("save file corrupted -- truncated directory");
+                corrupted("db file corrupted -- truncated directory");
             if (rd.read(&bstart, sizeof(bstart)) != sizeof(bstart))
-                corrupted("save file corrupted -- truncated directory");
+                corrupted("db file corrupted -- truncated directory");
             directory[chname] = htole(bstart);
             dprintf("* %s\n", chname.c_str());
         }
         break;
     default:
-        corrupted("save file (%s) uses an unknown format %u", filename.c_str(),
+        corrupted("db file (%s) uses an unknown format %u", filename.c_str(),
              version);
     }
 }
@@ -552,9 +552,9 @@ void meowdb::trace_chunk(plen_t start)
         block_header bl;
         ssize_t res = pread(fd, &bl, sizeof(block_header), start);
         if (res < 0)
-            sysfail("error reading the save file");
+            sysfail("error reading the db file");
         if (res != sizeof(block_header))
-            corrupted("save file corrupted -- block past eof");
+            corrupted("db file corrupted -- block past eof");
 
         plen_t len  = htole(bl.len);
         plen_t next = htole(bl.next);
@@ -563,12 +563,12 @@ void meowdb::trace_chunk(plen_t start)
 
         auto sp = free_blocks.upper_bound(start);
         if (sp == free_blocks.begin())
-            corrupted("save file corrupted -- overlapping blocks");
+            corrupted("db file corrupted -- overlapping blocks");
         --sp;
         plen_t sp_start = sp->first;
         plen_t sp_size  = sp->second;
         if (sp_start > start || sp_start + sp_size < end)
-            corrupted("save file corrupted -- overlapping blocks");
+            corrupted("db file corrupted -- overlapping blocks");
         free_blocks.erase(sp);
         if (sp_start < start)
             free_blocks[sp_start] = start - sp_start;
@@ -660,7 +660,7 @@ chunk_writer::chunk_writer(meowdb *parent, const std::string &_name)
     zs.zfree     = 0;
     zs.opaque    = Z_NULL;
     if (deflateInit(&zs, Z_DEFAULT_COMPRESSION))
-        fail("save file compression failed during init: %s", zs.msg);
+        fail("db file compression failed during init: %s", zs.msg);
 #define ZB_SIZE 32768
     zs.next_out  = z_buffer = (Bytef*)malloc(ZB_SIZE);
     zs.avail_out = ZB_SIZE;
@@ -690,13 +690,13 @@ chunk_writer::~chunk_writer()
     {
         res = deflate(&zs, Z_FINISH);
         if (res != Z_STREAM_END && res != Z_OK && res != Z_BUF_ERROR)
-            fail("save file compression failed: %s", zs.msg);
+            fail("db file compression failed: %s", zs.msg);
         raw_write(z_buffer, zs.next_out - z_buffer);
         zs.next_out = z_buffer;
         zs.avail_out = ZB_SIZE;
     } while (res != Z_STREAM_END);
     if (deflateEnd(&zs) != Z_OK)
-        fail("save file compression failed during clean-up: %s", zs.msg);
+        fail("db file compression failed during clean-up: %s", zs.msg);
     free(z_buffer);
 #endif
     if (cur_block)
@@ -762,7 +762,7 @@ void chunk_writer::write(const void *data, plen_t len)
         }
         // we don't allow Z_BUF_ERROR, so it's fatal for us
         if (deflate(&zs, Z_NO_FLUSH) != Z_OK)
-            fail("save file compression failed: %s", zs.msg);
+            fail("db file compression failed: %s", zs.msg);
     }
 #else
     raw_write(data, len);
@@ -779,7 +779,7 @@ void chunk_reader::init(plen_t start)
 
 #ifdef USE_ZLIB
     if (!start)
-        corrupted("save file corrupted -- zlib header missing");
+        corrupted("db file corrupted -- zlib header missing");
 
     zs.zalloc    = 0;
     zs.zfree     = 0;
@@ -787,7 +787,7 @@ void chunk_reader::init(plen_t start)
     zs.next_in   = Z_NULL;
     zs.avail_in  = 0;
     if (inflateInit(&zs))
-        fail("save file decompression failed during init: %s", zs.msg);
+        fail("db file decompression failed during init: %s", zs.msg);
     eof = false;
 #endif
 }
@@ -804,7 +804,7 @@ chunk_reader::chunk_reader(meowdb *parent, const std::string &_name)
 {
     ASSERT(parent);
     if (!parent->has_chunk(_name))
-        corrupted("save file corrupted -- chunk \"%s\" missing", _name.c_str());
+        corrupted("db file corrupted -- chunk \"%s\" missing", _name.c_str());
     dprintf("chunk_reader(%s): starting\n", _name.c_str());
     pkg = parent;
     init(parent->directory[_name]);
@@ -816,7 +816,7 @@ chunk_reader::~chunk_reader()
 
 #ifdef USE_ZLIB
     if (inflateEnd(&zs) != Z_OK)
-        fail("save file decompression failed during clean-up: %s", zs.msg);
+        fail("db file decompression failed during clean-up: %s", zs.msg);
 #endif
     ASSERT(pkg->reader_count[first_block] > 0);
     if (!--pkg->reader_count[first_block])
@@ -838,16 +838,16 @@ plen_t chunk_reader::raw_read(void *data, plen_t len)
             block_header bl;
             ssize_t res = pread(pkg->fd, &bl, sizeof(block_header), next_block);
             if (res < 0)
-                sysfail("error reading the save file");
+                sysfail("error reading the db file");
             if (res != sizeof(block_header))
-                corrupted("save file corrupted -- block past eof");
+                corrupted("db file corrupted -- block past eof");
 
             off = next_block + sizeof(block_header);
             block_left = htole(bl.len);
             next_block = htole(bl.next);
             // This reeks of on-disk corruption (zeroed data).
             if (!block_left)
-                corrupted("save file corrupted -- empty block");
+                corrupted("db file corrupted -- empty block");
         }
 
         plen_t s = len;
@@ -855,9 +855,9 @@ plen_t chunk_reader::raw_read(void *data, plen_t len)
             s = block_left;
         ssize_t res = pread(pkg->fd, buf, s, off);
         if (res < 0)
-            sysfail("error reading the save file");
+            sysfail("error reading the db file");
         if ((plen_t)res != s)
-            corrupted("save file corrupted -- block past eof");
+            corrupted("db file corrupted -- block past eof");
 
         buf = (char*)buf + s;
         off += s;
@@ -889,7 +889,7 @@ plen_t chunk_reader::read(void *data, plen_t len)
             zs.next_in  = z_buffer;
             zs.avail_in = raw_read(z_buffer, sizeof(z_buffer));
             if (!zs.avail_in)
-                corrupted("save file corrupted -- block truncated");
+                corrupted("db file corrupted -- block truncated");
         }
         int res = inflate(&zs, Z_NO_FLUSH);
         if (res == Z_STREAM_END)
@@ -898,7 +898,7 @@ plen_t chunk_reader::read(void *data, plen_t len)
             return zs.next_out - (Bytef*)data;
         }
         if (res != Z_OK)
-            corrupted("save file decompression failed: %s", zs.msg);
+            corrupted("db file decompression failed: %s", zs.msg);
     }
     return zs.next_out - (Bytef*)data;
 #else
