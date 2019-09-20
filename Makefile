@@ -1,7 +1,8 @@
 ALL=test
 
 CXX=g++
-CXXFLAGS=-Wall -g -O2 -pthread -lz
+CXXFLAGS=-Wall -g -O2
+LIBS=-pthread -lz
 
 all: $(ALL)
 
@@ -9,7 +10,7 @@ all: $(ALL)
 	$(CXX) $(CXXFLAGS) -c $<
 
 test: meowdb.o errors.o syscalls.o main.o
-	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LIBS)
 
 clean:
 	rm -f $(ALL) *.o
