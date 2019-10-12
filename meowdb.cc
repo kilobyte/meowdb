@@ -138,7 +138,7 @@ meowdb::meowdb()
 void meowdb::load()
 {
     file_header head;
-    ssize_t res = ::read(fd, &head, sizeof(file_header));
+    ssize_t res = pread64(fd, &head, sizeof(file_header), 0);
     if (res < 0)
         sysfail("error reading the db file (%s)", filename.c_str());
     if (!res || !(head.magic || head.version || head.padding[0]
@@ -231,7 +231,7 @@ void meowdb::commit()
     // We need a barrier before updating the link to point at the new directory.
     if (!volat && fdatasync(fd))
         sysfail("flush error while saving");
-    if (pwrite(fd, &head, sizeof(head), 0) != sizeof(head))
+    if (pwrite64(fd, &head, sizeof(head), 0) != sizeof(head))
         sysfail("write error while saving");
     if (!volat && fdatasync(fd))
         sysfail("flush error while saving");
@@ -274,7 +274,7 @@ plen_t meowdb::extend_block(plen_t at, plen_t size, plen_t by)
         return 0;
 
     plen_t free = bl->second;
-    dprintf("reusing %u of %u at %u\n", by, free, bl->first);
+    dprintf("reusing %lu of %lu at %lu\n", by, free, bl->first);
     if (free <= by)
     {
         // we consume the entire block
@@ -298,7 +298,7 @@ plen_t meowdb::alloc_block(plen_t &size)
         if (bl->second < bb_size && bl->second >= size + sizeof(block_header))
             best_big = bl, bb_size = bl->second;
         // don't reuse very small blocks unless they're big enough
-        else if (bl->second >= 16 && bl->second > bs_size)
+        else if (bl->second >= 32 && bl->second > bs_size)
             best_small = bl, bs_size = bl->second;
     }
     if (bb_size != (plen_t)-1)
@@ -315,7 +315,7 @@ plen_t meowdb::alloc_block(plen_t &size)
 
     plen_t at = bl->first;
     plen_t free = bl->second;
-    dprintf("found a block for reuse at %u size %u\n", at, free);
+    dprintf("found a block for reuse at %lu size %lu\n", at, free);
     free_blocks.erase(bl);
     free -= sizeof(block_header);
     if (size > free)
@@ -370,7 +370,7 @@ plen_t meowdb::write_directory()
     }
 
     ASSERT(dir.str().size());
-    dprintf("writing directory (%u bytes)\n", (unsigned int)dir.str().size());
+    dprintf("writing directory (%lu bytes)\n", dir.str().size());
     {
         chunk_writer dch(this, "");
         dch.write(&dir.str()[0], dir.str().size());
@@ -396,17 +396,17 @@ void meowdb::free_block_chain(plen_t at)
 {
     if (reader_count.count(at))
     {
-        dprintf("deleting an in-use chain at %d\n", at);
+        dprintf("deleting an in-use chain at %lu\n", at);
         unlinked_blocks.push_back(at);
         return;
     }
 
-    dprintf("freeing an unlinked chain at %d\n", at);
+    dprintf("freeing an unlinked chain at %lu\n", at);
     while (at)
     {
         auto bl = block_map.find(at);
         ASSERT(bl != block_map.end());
-        dprintf("+- at %d size=%d+header\n", at, bl->second.first);
+        dprintf("+- at %lu size=%lu+header\n", at, bl->second.first);
         free_block(at, bl->second.first + sizeof(block_header));
         at = bl->second.second;
         block_map.erase(bl);
@@ -456,17 +456,16 @@ void meowdb::fsck()
     plen_t save_file_len = file_len;
 
 #ifdef FSCK_VERBOSE
-    printf("Fsck starting.  %u chunks, %u used blocks, %u free ones, file size %u\n",
-           (unsigned int)directory.size(), (unsigned int)block_map.size(),
-           (unsigned int)free_blocks.size(), file_len);
+    printf("Fsck starting.  %lu chunks, %lu used blocks, %lu free ones, file size %lu\n",
+           directory.size(), block_map.size(), free_blocks.size(), file_len);
 
     for (const auto &bl : free_blocks)
-        printf("<at %u size %u>\n", bl.first, bl.second);
+        printf("<at %lu size %lu>\n", bl.first, bl.second);
 #endif
     for (const auto &bl : block_map)
     {
 #ifdef FSCK_VERBOSE
-        printf("[at %u size %u+header]\n", bl.first, bl.second.first);
+        printf("[at %lu size %lu+header]\n", bl.first, bl.second.first);
 #endif
         free_block(bl.first, bl.second.first + sizeof(block_header));
     }
@@ -538,7 +537,7 @@ void meowdb::trace_chunk(plen_t start)
     while (start)
     {
         block_header bl;
-        ssize_t res = pread(fd, &bl, sizeof(block_header), start);
+        ssize_t res = pread64(fd, &bl, sizeof(block_header), start);
         if (res < 0)
             sysfail("error reading the db file");
         if (res != sizeof(block_header))
@@ -547,7 +546,7 @@ void meowdb::trace_chunk(plen_t start)
         plen_t len  = htole(bl.len);
         plen_t next = htole(bl.next);
         plen_t end  = start + len + sizeof(block_header);
-        dprintf("{at %u size %u+header}\n", start, len);
+        dprintf("{at %lu size %lu+header}\n", start, len);
 
         auto sp = free_blocks.upper_bound(start);
         if (sp == free_blocks.begin())
@@ -710,7 +709,9 @@ void chunk_writer::raw_write(const void *data, plen_t len)
             block_len = 0;
         }
 
-        if (pwrite(pkg->fd, data, space, cur_block + block_len
+        dprintf("write at %lu\n", cur_block + block_len
+            + sizeof(block_header));
+        if (pwrite64(pkg->fd, data, space, cur_block + block_len
             + sizeof(block_header)) != (ssize_t)space)
         {
             sysfail("write error while saving");
@@ -727,7 +728,7 @@ void chunk_writer::finish_block(plen_t next)
     head.len = htole(block_len);
     head.next = htole(next);
 
-    if (pwrite(pkg->fd, &head, sizeof(head), cur_block) != sizeof(head))
+    if (pwrite64(pkg->fd, &head, sizeof(head), cur_block) != sizeof(head))
         sysfail("write error while saving");
 
     pkg->block_map[cur_block] = bm_p(block_len, next);
@@ -784,7 +785,7 @@ void chunk_reader::init(plen_t start)
 chunk_reader::chunk_reader(meowdb *parent, plen_t start)
 {
     ASSERT(parent);
-    dprintf("chunk_reader[%u]: starting\n", start);
+    dprintf("chunk_reader[%lu]: starting\n", start);
     pkg = parent;
     init(start);
 }
@@ -825,7 +826,7 @@ plen_t chunk_reader::raw_read(void *data, plen_t len)
                 return (char*)buf - (char*)data;
 
             block_header bl;
-            ssize_t res = pread(pkg->fd, &bl, sizeof(block_header), next_block);
+            ssize_t res = pread64(pkg->fd, &bl, sizeof(block_header), next_block);
             if (res < 0)
                 sysfail("error reading the db file");
             if (res != sizeof(block_header))
@@ -842,7 +843,7 @@ plen_t chunk_reader::raw_read(void *data, plen_t len)
         plen_t s = len;
         if (s > block_left)
             s = block_left;
-        ssize_t res = pread(pkg->fd, buf, s, off);
+        ssize_t res = pread64(pkg->fd, buf, s, off);
         if (res < 0)
             sysfail("error reading the db file");
         if ((plen_t)res != s)

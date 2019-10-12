@@ -12,7 +12,7 @@
 
 #define MAX_CHUNK_NAME_LENGTH 255
 
-typedef uint32_t plen_t;
+typedef uint64_t plen_t;
 
 class meowdb;
 
