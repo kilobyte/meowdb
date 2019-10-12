@@ -29,7 +29,7 @@ Notes:
 // debugging defines
 #undef  FSCK_VERBOSE
 #undef  COSTLY_ASSERTS
-#undef  DEBUG_PACKAGE
+#undef  DEBUG_OUTPUT
 
 static plen_t htole(plen_t x)
 {
@@ -40,7 +40,7 @@ static plen_t htole(plen_t x)
     die("unsupported plen_t size");
 }
 
-#ifdef DEBUG_PACKAGE
+#ifdef DEBUG_OUTPUT
 #define dprintf(...) printf(__VA_ARGS__)
 #else
 #define dprintf(...) do {} while (0)
