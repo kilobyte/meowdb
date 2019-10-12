@@ -495,18 +495,6 @@ void meowdb::read_directory(plen_t start, uint8_t version)
     switch (version)
     {
     case 0:
-        dir_entry0 ch0;
-        while (plen_t res = rd.read(&ch0, sizeof(dir_entry0)))
-        {
-            if (res != sizeof(dir_entry0))
-                corrupted("db file corrupted -- truncated directory");
-            std::string chname(ch0.name, 4);
-            chname.resize(strlen(chname.c_str()));
-            directory[chname] = htole(ch0.start);
-            dprintf("* %s\n", chname.c_str());
-        }
-        break;
-    case 1:
         uint8_t name_len;
         plen_t bstart;
         while (plen_t res = rd.read(&name_len, sizeof(name_len)))
