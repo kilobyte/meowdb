@@ -696,7 +696,8 @@ void chunk_writer::raw_write(const void *data, plen_t len)
 {
     while (len > 0)
     {
-        plen_t space = pkg->extend_block(cur_block, block_len, len);
+        plen_t space = cur_block ? pkg->extend_block(cur_block, block_len, len)
+                                 : 0;
         if (!space)
         {
             plen_t next_block = pkg->alloc_block(space = len);
