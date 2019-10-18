@@ -63,7 +63,6 @@ struct block_header
     plen_t next;
 };
 
-typedef std::map<std::string, plen_t> directory_t;
 typedef std::pair<plen_t, plen_t> bm_p;
 typedef std::map<plen_t, plen_t> fb_t;
 
@@ -251,7 +250,7 @@ chunk_writer* meowdb::writer(const std::string &name)
 
 chunk_reader* meowdb::reader(const std::string &name)
 {
-    directory_t::iterator ch = directory.find(name);
+    auto ch = directory.find(name);
     if (ch == directory.end())
         return 0;
     return new chunk_reader(this, ch->second);
