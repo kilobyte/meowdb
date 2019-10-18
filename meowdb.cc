@@ -65,7 +65,6 @@ struct block_header
 
 typedef std::map<std::string, plen_t> directory_t;
 typedef std::pair<plen_t, plen_t> bm_p;
-typedef std::map<plen_t, bm_p> bm_t;
 typedef std::map<plen_t, plen_t> fb_t;
 
 meowdb::meowdb(const char* file, bool writeable, bool empty)
