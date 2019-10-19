@@ -80,6 +80,8 @@ public:
     plen_t get_chunk_fragmentation(const std::string &name);
     plen_t get_chunk_compressed_length(const std::string &name);
 private:
+    struct direntry_t { plen_t start; plen_t len; };
+
     std::string filename;
     bool rw;
     int fd;
@@ -88,7 +90,7 @@ private:
     bool dirty;
     bool aborted;
     bool volat;
-    std::map<std::string, plen_t> directory;
+    std::map<std::string, direntry_t> directory;
     std::map<plen_t, plen_t> free_blocks;
     std::vector<plen_t> unlinked_blocks;
     std::map<plen_t, std::pair<plen_t, plen_t> > block_map;

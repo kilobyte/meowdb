@@ -228,7 +228,7 @@ void meowdb::load_traces()
     free_blocks[sizeof(file_header)] = file_len - sizeof(file_header);
 
     for (const auto &entry : directory)
-        trace_chunk(entry.second);
+        trace_chunk(entry.second.start);
 
 #ifdef COSTLY_ASSERTS
     // any inconsitency in the db file is guaranteed to be already found
@@ -309,7 +309,7 @@ chunk_reader* meowdb::reader(const std::string &name)
     auto ch = directory.find(name);
     if (ch == directory.end())
         return 0;
-    return new chunk_reader(this, ch->second);
+    return new chunk_reader(this, ch->second.start);
 }
 
 plen_t meowdb::extend_block(plen_t at, plen_t size, plen_t by)
@@ -383,7 +383,7 @@ plen_t meowdb::alloc_block(plen_t &size)
 void meowdb::finish_chunk(const std::string &name, plen_t at)
 {
     free_chunk(name);
-    directory[name] = at;
+    directory[name] = {at,0};
     new_chunks.insert(at);
     dirty = true;
 }
@@ -395,10 +395,10 @@ void meowdb::free_chunk(const std::string &name)
         return;
 
     dprintf("freeing chunk(%s)\n", name.c_str());
-    if (new_chunks.count(ci->second))
-        free_block_chain(ci->second);
+    if (new_chunks.count(ci->second.start))
+        free_block_chain(ci->second.start);
     else // can't free committed blocks yet
-        unlinked_blocks.push_back(ci->second);
+        unlinked_blocks.push_back(ci->second.start);
 
     dirty = true;
 }
@@ -416,9 +416,10 @@ plen_t meowdb::write_directory()
     std::stringstream dir;
     for (const auto &entry : directory)
     {
-        char buf[20];
+        char buf[32];
         char *bp = buf;
-        put_unsigned(bp, entry.second);
+        put_unsigned(bp, entry.second.start);
+        put_unsigned(bp, entry.second.len);
         size_t name_len = entry.first.length();
         put_unsigned(bp, name_len);
         dir.write(buf, bp-buf);
@@ -432,7 +433,7 @@ plen_t meowdb::write_directory()
         dch.write(&dir.str()[0], dir.str().size());
     }
 
-    return directory[""];
+    return directory[""].start;
 }
 
 void meowdb::collect_blocks()
@@ -542,7 +543,7 @@ struct dir_entry0
 void meowdb::read_directory(plen_t start, uint8_t version)
 {
     ASSERT(directory.empty());
-    directory[""] = start;
+    directory[""] = {start, 0};
 
     dprintf("meowdb: reading directory\n");
     chunk_reader rd(this, start);
@@ -553,12 +554,13 @@ void meowdb::read_directory(plen_t start, uint8_t version)
     case 0:
         while ((bstart = get_unsigned_or_0(rd)))
         {
+            plen_t blen = get_unsigned(rd);
             plen_t name_len = get_unsigned(rd);
             std::string chname;
             chname.resize(name_len);
             if (rd.read(&chname[0], name_len) != name_len)
                 corrupted("db file corrupted -- truncated directory");
-            directory[chname] = bstart;
+            directory[chname] = {bstart,blen};
             dprintf("* %s\n", chname.c_str());
         }
         break;
@@ -651,7 +653,7 @@ plen_t meowdb::get_chunk_fragmentation(const std::string &name)
     load_traces();
     ASSERT(directory.count(name)); // not has_chunk(), "" is valid
     plen_t frags = 0;
-    plen_t at = directory[name];
+    plen_t at = directory[name].start;
     while (at)
     {
         auto bl = block_map.find(at);
@@ -667,7 +669,7 @@ plen_t meowdb::get_chunk_compressed_length(const std::string &name)
     load_traces();
     ASSERT(directory.count(name)); // not has_chunk(), "" is valid
     plen_t len = 0;
-    plen_t at = directory[name];
+    plen_t at = directory[name].start;
     while (at)
     {
         auto bl = block_map.find(at);
@@ -849,7 +851,7 @@ chunk_reader::chunk_reader(meowdb *parent, const std::string &_name)
         corrupted("db file corrupted -- chunk \"%s\" missing", _name.c_str());
     dprintf("chunk_reader(%s): starting\n", _name.c_str());
     pkg = parent;
-    init(parent->directory[_name]);
+    init(parent->directory[_name].start);
 }
 
 chunk_reader::~chunk_reader()
