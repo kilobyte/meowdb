@@ -66,6 +66,62 @@ struct block_header
 typedef std::pair<plen_t, plen_t> bm_p;
 typedef std::map<plen_t, plen_t> fb_t;
 
+static uint64_t get_unsigned(char *&bp)
+{
+    char *b=bp;
+    uint64_t x=0, m=0;
+    while (*b&0x80)
+    {
+        x|=((uint64_t)*b++&0x7f)<<m;
+        m+=7;
+    }
+    x|=((uint64_t)*b++)<<m;
+    bp=b;
+    return x;
+}
+
+static void put_unsigned(char *&bp, uint64_t x)
+{
+    char *b=bp;
+    while (x&~0x7f)
+    {
+        *b++=x|0x80;
+        x>>=7;
+    }
+    *b++=x;
+    bp=b;
+}
+
+static uint64_t get_unsigned(chunk_reader &r)
+{
+    char buf[10], *bp = buf;
+    unsigned len = 0;
+    do
+        if (r.read(&buf[len], 1) != 1)
+            fail("db file corrupted -- too short a number");
+    while (buf[len++]&0x80 && len < sizeof(buf));
+    if (len >= sizeof(buf))
+        fail("db file corrupted -- too long a number");
+    return get_unsigned(bp);
+}
+
+static uint64_t get_unsigned_or_0(chunk_reader &r)
+{
+    char buf[10], *bp = buf;
+    unsigned len = 0;
+    if (!r.read(buf, 1))
+        return 0;
+    while (buf[len++]&0x80 && len < sizeof(buf))
+    {
+        if (r.read(&buf[len], 1) != 1)
+            fail("db file corrupted -- too short a number");
+    }
+    if (len >= sizeof(buf))
+        fail("db file corrupted -- too long a number");
+    return get_unsigned(bp);
+}
+
+
 meowdb::meowdb(const char* file, bool writeable, bool empty)
   : n_users(0), dirty(false), aborted(false), volat(false)
 {
@@ -360,11 +416,13 @@ plen_t meowdb::write_directory()
     std::stringstream dir;
     for (const auto &entry : directory)
     {
-        uint8_t name_len = entry.first.length();
-        dir.write((const char*)&name_len, sizeof(name_len));
-        dir.write(&entry.first[0], entry.first.length());
-        plen_t start = htole(entry.second);
-        dir.write((const char*)&start, sizeof(plen_t));
+        char buf[20];
+        char *bp = buf;
+        put_unsigned(bp, entry.second);
+        size_t name_len = entry.first.length();
+        put_unsigned(bp, name_len);
+        dir.write(buf, bp-buf);
+        dir.write(&entry.first[0], name_len);
     }
 
     ASSERT(dir.str().size());
@@ -488,23 +546,19 @@ void meowdb::read_directory(plen_t start, uint8_t version)
 
     dprintf("meowdb: reading directory\n");
     chunk_reader rd(this, start);
+    plen_t bstart;
 
     switch (version)
     {
     case 0:
-        uint8_t name_len;
-        plen_t bstart;
-        while (plen_t res = rd.read(&name_len, sizeof(name_len)))
+        while ((bstart = get_unsigned_or_0(rd)))
         {
-            if (res != sizeof(name_len))
-                corrupted("db file corrupted -- truncated directory");
+            plen_t name_len = get_unsigned(rd);
             std::string chname;
             chname.resize(name_len);
             if (rd.read(&chname[0], name_len) != name_len)
                 corrupted("db file corrupted -- truncated directory");
-            if (rd.read(&bstart, sizeof(bstart)) != sizeof(bstart))
-                corrupted("db file corrupted -- truncated directory");
-            directory[chname] = htole(bstart);
+            directory[chname] = bstart;
             dprintf("* %s\n", chname.c_str());
         }
         break;
