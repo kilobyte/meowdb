@@ -38,5 +38,5 @@ list(APPEND LIBS meowdb)
 add_executable(meow meow.cc)
 target_link_libraries(meow ${LIBS})
 
-#enable_testing()
-#add_subdirectory(tests)
+enable_testing()
+add_subdirectory(tests)
